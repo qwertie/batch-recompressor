@@ -64,6 +64,9 @@ npm start          # serves UI + API on http://localhost:5177
 npm run electron   # builds the UI and Electron bundles, then opens the desktop app
 ```
 
+On Windows, double-click `run-desktop-app.bat` instead. It installs and builds in its
+own window, then launches the app and closes that window.
+
 The desktop app shares everything with the web version: its main process
 (`electron/main.ts`) runs the same Express backend (`server/app.ts`) on a
 private `127.0.0.1` port, and its window loads the same built client from it.
