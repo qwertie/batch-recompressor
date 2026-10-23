@@ -339,7 +339,7 @@ export const DetailPage = observer(function DetailPage(props: { vm: ViewModel })
       <Btn onClick={() => vm.cancelQueue(files)} disabled={!enqueued}>Cancel queue</Btn>
       {processingCount > 0 && <StopBtn onClick={stopCurrent}>■ Stop</StopBtn>}
     </ActionRow>
-    <TableBoundary data-testid="file-table-boundary" data-paint-boundary>
+    <TableBoundary data-testid="file-table-boundary">
       <Table data-testid="file-table">
         <thead><tr>
           <th>File</th><th>Size</th>

@@ -44,6 +44,7 @@ describe('App', () => {
     const group = await screen.findByText('1920x1080 ~30fps ~0.96 b/s/px (1)');
     expect(group.getAttribute('aria-expanded')).toBe('false');
     expect(screen.getAllByText('/in/sub/a.mp4').length).toBeGreaterThan(0);
+    fireEvent.mouseEnter(screen.getByText(/^~.*MB$/).closest('[tabindex="0"]')!);
     expect(screen.getByText(/0\.32 b\/s\/px/)).toBeTruthy();
   });
 
@@ -63,6 +64,7 @@ describe('App', () => {
     });
     fireEvent.click(copyButton);
     await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+    fireEvent.mouseEnter(screen.getByText('0.96 b/s/px'));
     expect(screen.getByText('Planned FFmpeg command')).toBeTruthy();
     expect(copyButton.closest('[tabindex="0"]')).toBeNull();
     expect(screen.getByText('0.96 b/s/px').parentElement?.getAttribute('tabindex')).toBe('0');
@@ -211,11 +213,27 @@ describe('App', () => {
       .querySelector<HTMLElement>('div')!;
     expect(getComputedStyle(statusContent).contain).toBe('strict');
     expect(getComputedStyle(statusContent).height).toBe('28px');
-    const densityTip = table.tHead!.querySelector<HTMLElement>('[tabindex="0"]')!;
-    fireEvent.mouseEnter(densityTip);
-    expect(densityTip.querySelector<HTMLElement>('[role="tooltip"]')!.style.position)
-      .toBe('absolute');
     expect(screen.getByRole('button', { name: /Start \(101\)/ })).toBeTruthy();
     expect(screen.queryByLabelText('File table pages')).toBeNull();
+  });
+
+  it('Bug_2026_10_TableTooltipClippedByPaintBoundary', async () => {
+    const vm = makeVM([file('/in/a.mp4')]);
+    await vm.addFolder('/in');
+    vm.setOutputFolder('/out');
+    render(<App vm={vm} />);
+    const boundary = screen.getByTestId('file-table-boundary');
+    const densityCell = (screen.getByTestId('file-table') as HTMLTableElement)
+      .tBodies[0].rows[0].cells[2];
+    const commandTip = densityCell.querySelector<HTMLElement>('[tabindex="0"]')!;
+
+    fireEvent.mouseEnter(commandTip);
+    const bubble = screen.getByRole('tooltip');
+    expect(bubble.textContent).toContain('Planned FFmpeg command');
+    expect(boundary.contains(bubble)).toBe(false);
+    expect(getComputedStyle(bubble).position).toBe('fixed');
+    expect(bubble.style.visibility).toBe('visible');
+    fireEvent.mouseLeave(commandTip);
+    expect(screen.queryByRole('tooltip')).toBeNull();
   });
 });

@@ -1,11 +1,10 @@
+import { forwardRef, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { styled } from '../styled.js';
 
-const Wrap = styled('span')`
-  position: relative; display: inline-block;
-  &:hover > [role=tooltip], &:focus-within > [role=tooltip] { display: block; }
-`;
-const Bubble = styled('span')`
-  display: none; position: fixed; z-index: 10; left: 0; top: 0;
+const Wrap = styled('span', forwardRef)`display: inline-block;`;
+const Bubble = styled('span', forwardRef)`
+  position: fixed; z-index: 10; left: 0; top: 0; visibility: hidden;
   width: max-content; max-width: min(360px, calc(100vw - 16px)); padding: 8px 11px;
   background: #16222e; color: #cde0ee; border: 1px solid #3a5a7a; border-radius: 6px;
   font-size: 12.5px; line-height: 1.45; font-weight: normal;
@@ -22,38 +21,43 @@ const Hint = styled('span')`
 
 /**
  * Rich hover/focus tooltip: wraps its children with a dotted underline and
- * shows an HTML bubble (any JSX) below them.
+ * shows an HTML bubble (any JSX) below them. The bubble is portaled to
+ * `document.body` so that ancestors with paint containment or overflow
+ * clipping, such as DetailPage's file table, cannot clip it.
  */
 export function Tip(props: { tip: React.ReactNode; children: React.ReactNode }) {
-  const placeBubble = (event: React.SyntheticEvent<HTMLSpanElement>) => {
-    const wrap = event.currentTarget;
-    const bubble = wrap.querySelector<HTMLElement>('[role="tooltip"]');
-    if (!bubble || typeof window === 'undefined') return;
+  const wrapRef = useRef<HTMLSpanElement>(null);
+  const bubbleRef = useRef<HTMLSpanElement>(null);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const shown = hovered || focused;
 
-    // Reveal invisibly for measurement, then clamp it to the viewport.
-    const contained = Boolean(wrap.closest('[data-paint-boundary]'));
-    bubble.style.position = contained ? 'absolute' : 'fixed';
-    bubble.style.display = 'block';
-    bubble.style.visibility = 'hidden';
-    const anchor = wrap.getBoundingClientRect();
-    const measured = bubble.getBoundingClientRect();
-    const width = measured.width || Math.min(360, window.innerWidth - 16);
-    const height = measured.height;
-    const left = Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8));
-    let top = anchor.bottom + 5;
-    if (height > 0 && top + height > window.innerHeight - 8
-      && anchor.top - height - 5 >= 8)
-      top = anchor.top - height - 5;
-    bubble.style.left = `${left - (contained ? anchor.left : 0)}px`;
-    bubble.style.top = `${Math.max(8, top) - (contained ? anchor.top : 0)}px`;
-    bubble.style.visibility = '';
-    bubble.style.display = '';
-  };
+  // Clamps the bubble to the viewport, flipping it above the anchor if there's no room below.
+  useLayoutEffect(() => {
+    const bubble = bubbleRef.current, wrap = wrapRef.current;
+    if (shown && bubble && wrap) {
+      const anchor = wrap.getBoundingClientRect();
+      const measured = bubble.getBoundingClientRect();
+      const width = measured.width || Math.min(360, window.innerWidth - 16);
+      const height = measured.height;
+      const left = Math.max(8, Math.min(anchor.left, window.innerWidth - width - 8));
+      let top = anchor.bottom + 5;
+      if (height > 0 && top + height > window.innerHeight - 8
+        && anchor.top - height - 5 >= 8)
+        top = anchor.top - height - 5;
+      bubble.style.left = `${left}px`;
+      bubble.style.top = `${Math.max(8, top)}px`;
+      bubble.style.visibility = 'visible';
+    }
+  }, [shown]);
 
-  return <Wrap tabIndex={0}
-    onMouseEnter={placeBubble} onFocus={placeBubble}>
+  return <Wrap ref={wrapRef} tabIndex={0}
+    onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+    onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}>
     <Hint>{props.children}</Hint>
-    <Bubble role="tooltip">{props.tip}</Bubble>
+    {shown && createPortal(
+      <Bubble ref={bubbleRef} role="tooltip">{props.tip}</Bubble>,
+      document.body)}
   </Wrap>;
 }
 
