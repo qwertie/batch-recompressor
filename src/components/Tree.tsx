@@ -5,7 +5,7 @@ import { TreeList, type DefaultTreeItemProps, type ISet } from 'datatable-tree';
 import type { ViewModel, Selection } from '../viewmodel.js';
 import type { MediaFileInfo } from '../../shared/types.js';
 import { flatDisplayPath, normPath } from '../../shared/paths.js';
-import { fmtSize } from '../format.js';
+import { fmtDuration, fmtSize } from '../format.js';
 import { styled } from '../styled.js';
 
 type SidebarNode =
@@ -100,12 +100,21 @@ const AllFilesTreeLabel = observer(function AllFilesTreeLabel(props: { vm: ViewM
   const processing = entries.filter(({ job }) => job?.status === 'processing');
   const running = processing.length > 0 || entries.some(({ job }) => job?.status === 'enqueued');
   const progress = processing[0]?.job?.progress ?? 0;
+  const measured = props.vm.queueProgress;
+  const elapsedMs = measured?.elapsedMs ?? 0;
+  const remainingMs = measured && measured.processedBytes > 0 && elapsedMs > 0
+    ? measured.remainingBytes * elapsedMs / measured.processedBytes : undefined;
+  const completion = remainingMs === undefined ? undefined
+    : Math.round(100 * elapsedMs / (elapsedMs + remainingMs));
   const tooltip = [
     `${finished}/${entries.length} files converted`,
     ...processing.map(({ file, job }) =>
       `Current file: ${Math.round(job!.progress * 100)}% of `
       + `${normPath(file.path).split('/').pop()} (${fmtSize(file.size)})`),
     ...(processing.length === 0 ? ['Current file: waiting to start'] : []),
+    `Elapsed: ${fmtDuration(elapsedMs)}`,
+    `Estimated remaining: ${remainingMs === undefined ? 'Estimating…' : fmtDuration(remainingMs)}`,
+    `Percentage of current queue done: ${completion === undefined ? 'Estimating…' : `${completion}%`}`,
   ].join('\n');
 
   return <RootLabel>

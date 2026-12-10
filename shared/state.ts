@@ -1,5 +1,5 @@
 import type {
-  EncodeSettings, ExistingOutput, JobState, MediaFileInfo, SettingsOverride,
+  EncodeSettings, ExistingOutput, JobState, MediaFileInfo, QueueProgress, SettingsOverride,
 } from './types.js';
 import { DEFAULT_SETTINGS } from './types.js';
 import type { GroupingOptions } from './grouping.js';
@@ -26,6 +26,7 @@ export interface StateSnapshot {
   revision: number;
   state: AppState;
   jobs: JobState[];
+  queueProgress: QueueProgress;
   existingOutputs: ExistingOutput[];
 }
 

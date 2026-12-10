@@ -37,6 +37,16 @@ export type VideoFileInfo = MediaFileInfo;
 
 export type JobStatus = 'notQueued' | 'enqueued' | 'processing' | 'finished' | 'error';
 
+/** Supplies current-run measurements for the sidebar's conversion time estimates. */
+export interface QueueProgress {
+  /** Wall-clock milliseconds with at least one conversion active; overlaps count once. */
+  elapsedMs: number;
+  /** Estimated input bytes converted this run, including work in failed or stopped attempts. */
+  processedBytes: number;
+  /** Estimated input bytes left in queued and processing files only. */
+  remainingBytes: number;
+}
+
 export interface JobState {
   path: string;
   status: JobStatus;

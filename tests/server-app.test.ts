@@ -29,7 +29,22 @@ describe('startServer', () => {
 
     expect(address).toBe('127.0.0.1');
     expect(port).toBeGreaterThan(0);
-    expect((await (await fetch(`${base}/api/state`)).json()).state.rootFolders).toEqual([]);
+    const snapshot = await (await fetch(`${base}/api/state`)).json();
+    expect(snapshot.state.rootFolders).toEqual([]);
+    expect(snapshot.queueProgress).toEqual({ elapsedMs: 0, processedBytes: 0, remainingBytes: 0 });
     expect(await (await fetch(`${base}/some/page`)).text()).toBe('<title>client</title>');
+
+    const events = await fetch(`${base}/api/events`);
+    const reader = events.body!.getReader();
+    try {
+      const decoder = new TextDecoder();
+      const initial = decoder.decode((await reader.read()).value);
+      expect(initial).toContain('event: queue-progress\n');
+      expect(initial).toContain('"elapsedMs":0,"processedBytes":0,"remainingBytes":0');
+      const heartbeat = decoder.decode((await reader.read()).value);
+      expect(heartbeat).toContain('event: queue-progress\n');
+    } finally {
+      await reader.cancel();
+    }
   });
 });

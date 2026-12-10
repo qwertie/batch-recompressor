@@ -38,7 +38,7 @@ export class AppStateStore {
 
   constructor(
     private queue: Pick<EncodeQueue,
-      'getStates' | 'setMaxConcurrent' | 'unqueue' | 'clear'>,
+      'getStates' | 'getProgress' | 'setMaxConcurrent' | 'unqueue' | 'clear'>,
     options: StateStoreOptions = {},
   ) {
     this.scan = options.scan ?? scanFolder;
@@ -78,6 +78,7 @@ export class AppStateStore {
       revision: this.revision,
       state: cloneAppState(this.state),
       jobs: structuredClone(this.queue.getStates()),
+      queueProgress: this.queue.getProgress(),
       existingOutputs,
     };
   }

@@ -4,8 +4,11 @@ import { App } from '../src/App.js';
 import { ViewModel } from '../src/viewmodel.js';
 import { file, fakeFetch } from './helpers.js';
 
+const UNMEASURED_TIME = '\nElapsed: 0s\nEstimated remaining: Estimating…'
+  + '\nPercentage of current queue done: Estimating…';
+
 describe('All files queue progress', () => {
-  it('shows compact bars and a two-line tooltip, updates live, and disappears when done', async () => {
+  it('shows compact bars and a detailed tooltip, updates live, and disappears when done', async () => {
     const files = ['a', 'b', 'c', 'current', 'next'].map(name =>
       file(`/in/${name}.mp4`, 2000, { size: 10 * (1 << 20) }));
     const vm = new ViewModel(fakeFetch(files));
@@ -33,7 +36,7 @@ describe('All files queue progress', () => {
     expect(getComputedStyle(current).height).toBe('7px');
     expect(getComputedStyle(total.parentElement!).gap).toBe('1px');
     expect(total.parentElement?.title).toBe(
-      '3/5 files converted\nCurrent file: 35% of current.mp4 (10.0 MB)',
+      '3/5 files converted\nCurrent file: 35% of current.mp4 (10.0 MB)' + UNMEASURED_TIME,
     );
 
     act(() => {
@@ -73,7 +76,7 @@ describe('All files queue progress', () => {
     expect(total.getAttribute('aria-valuenow')).toBe('1');
     expect(total.getAttribute('aria-valuemax')).toBe('4');
     expect(current.getAttribute('aria-valuenow')).toBe('0');
-    expect(total.parentElement?.title).toBe('1/4 files converted\nCurrent file: waiting to start');
+    expect(total.parentElement?.title).toBe('1/4 files converted\nCurrent file: waiting to start' + UNMEASURED_TIME);
 
     act(() => {
       vm.applyJobUpdate({ path: files[3].path, status: 'notQueued', progress: 0 });
@@ -96,7 +99,7 @@ describe('All files queue progress', () => {
     expect(current.getAttribute('aria-valuenow')).toBe('20');
     expect(current.parentElement?.title).toBe(
       '0/2 files converted\nCurrent file: 20% of first.mp4 (1.00 GB)'
-      + '\nCurrent file: 60% of second.mp4 (20.0 MB)',
+      + '\nCurrent file: 60% of second.mp4 (20.0 MB)' + UNMEASURED_TIME,
     );
 
     act(() => {
@@ -104,7 +107,44 @@ describe('All files queue progress', () => {
     });
     expect(current.getAttribute('aria-valuenow')).toBe('60');
     expect(current.parentElement?.title).toBe(
-      '1/2 files converted\nCurrent file: 60% of second.mp4 (20.0 MB)',
+      '1/2 files converted\nCurrent file: 60% of second.mp4 (20.0 MB)' + UNMEASURED_TIME,
     );
+  });
+
+  it('shows measured elapsed time, queue-only ETA, and the requested combined percentage label', async () => {
+    const files = [
+      file('/in/old.mp4', 2000, { size: 1 << 30 }),
+      file('/in/current.mp4', 2000, { size: 400 * (1 << 20) }),
+      file('/in/queued.mp4', 2000, { size: 600 * (1 << 20) }),
+      file('/in/unqueued.mp4', 2000, { size: 1 << 30 }),
+    ];
+    const vm = new ViewModel(fakeFetch(files));
+    await vm.addFolder('/in');
+    vm.applyJobUpdate({ path: files[0].path, status: 'finished', progress: 1 });
+    vm.applyJobUpdate({ path: files[1].path, status: 'processing', progress: 0.5 });
+    vm.applyJobUpdate({ path: files[2].path, status: 'enqueued', progress: 0 });
+    render(<App vm={vm} />);
+    const bars = screen.getByRole('progressbar', { name: 'Files converted' }).parentElement!;
+    expect(bars.title).toContain(UNMEASURED_TIME);
+
+    act(() => {
+      vm.applyQueueProgress({ elapsedMs: 120_000, processedBytes: 200 * (1 << 20),
+        remainingBytes: 800 * (1 << 20) });
+    });
+    expect(bars.title).toBe(
+      '1/4 files converted\nCurrent file: 50% of current.mp4 (400.0 MB)'
+      + '\nElapsed: 2m 0s\nEstimated remaining: 8m 0s\nPercentage of current queue done: 20%',
+    );
+    act(() => {
+      vm.applyQueueProgress({ elapsedMs: 180_000, processedBytes: 200 * (1 << 20),
+        remainingBytes: 800 * (1 << 20) });
+    });
+    expect(bars.title).toContain('Elapsed: 3m 0s\nEstimated remaining: 12m 0s');
+
+    act(() => {
+      vm.applyQueueProgress({ elapsedMs: 180_000, processedBytes: 0, remainingBytes: 1000 });
+    });
+    expect(bars.title).toContain('Estimated remaining: Estimating…');
+    expect(bars.title).toContain('Percentage of current queue done: Estimating…');
   });
 });

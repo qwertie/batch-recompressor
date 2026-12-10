@@ -1,6 +1,6 @@
 import { makeAutoObservable, runInAction } from 'mobx';
 import type {
-  MediaFileInfo, JobState, JobStatus, EncodeSettings, ExistingOutput, SettingsOverride,
+  MediaFileInfo, JobState, JobStatus, EncodeSettings, ExistingOutput, QueueProgress, SettingsOverride,
 } from '../shared/types.js';
 import { DEFAULT_SETTINGS } from '../shared/types.js';
 import { groupFiles, type FileGroup, type GroupingOptions } from '../shared/grouping.js';
@@ -26,6 +26,8 @@ export class ViewModel {
   private state: AppState = initialAppState();
   /** Job states received from the server, keyed by file path. */
   jobs = new Map<string, JobState>();
+  /** Current-run conversion effort from the server, independent of earlier finished files. */
+  queueProgress: QueueProgress | undefined = undefined;
   /** Configured destination files which already exist, keyed by source path. */
   existingOutputs = new Map<string, ExistingOutput>();
   selection: Selection = { kind: 'root' };
@@ -393,6 +395,15 @@ export class ViewModel {
     }
   }
 
+  /** Applies the queue's clock and byte measurements, including ticks without file progress. */
+  applyQueueProgress(progress: QueueProgress): void {
+    const current = this.queueProgress;
+    if (!current || current.elapsedMs !== progress.elapsedMs
+      || current.processedBytes !== progress.processedBytes || current.remainingBytes !== progress.remainingBytes) {
+      this.queueProgress = progress;
+    }
+  }
+
   /** Hydrate the browser mirror from the backend without touching the filesystem. */
   async loadState(): Promise<void> {
     this.loadingState = true;
@@ -425,6 +436,7 @@ export class ViewModel {
     this.revision = snapshot.revision;
     this.applyEditableState(snapshot.state);
     this.jobs = new Map(snapshot.jobs.map(job => [job.path, job]));
+    this.queueProgress = snapshot.queueProgress;
     this.existingOutputs = new Map(
       snapshot.existingOutputs.map(output => [output.path, output]),
     );
@@ -525,6 +537,8 @@ export class ViewModel {
   connectEvents(): () => void {
     const es = new EventSource('/api/events');
     es.onmessage = ev => this.applyJobUpdate(JSON.parse(ev.data));
+    es.addEventListener('queue-progress', ev =>
+      this.applyQueueProgress(JSON.parse((ev as MessageEvent<string>).data)));
     return () => es.close();
   }
 }

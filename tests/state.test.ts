@@ -11,6 +11,7 @@ function fakeQueue() {
   let jobs: JobState[] = [];
   return {
     getStates: () => jobs,
+    getProgress: () => ({ elapsedMs: 0, processedBytes: 0, remainingBytes: 0 }),
     setMaxConcurrent: vi.fn(),
     unqueue: vi.fn((path: string) => {
       const job = jobs.find(candidate => candidate.path === path);
