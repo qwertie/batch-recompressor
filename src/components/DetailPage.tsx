@@ -1,8 +1,14 @@
-import { useState } from 'react';
+import { forwardRef, useMemo, useState } from 'react';
 import { observer } from 'mobx-react-lite';
+import {
+  DataTable,
+  compareByLocale,
+  type DataTableColumn,
+  type DefaultRowProps,
+} from 'datatable-tree';
 import { styled } from '../styled.js';
 import type { ViewModel } from '../viewmodel.js';
-import type { MediaFileInfo } from '../../shared/types.js';
+import type { EncodeSettings, MediaFileInfo } from '../../shared/types.js';
 import { SettingsEditor } from './SettingsEditor.js';
 import { FileTypeTree } from './FileTypeTree.js';
 import {
@@ -12,7 +18,7 @@ import {
 import { outputPathFor } from '../../shared/paths.js';
 import { Tip, DensityTip } from './Tip.js';
 
-const Page = styled('div')`flex: 1; padding: 12px 16px; overflow: auto;`;
+const Page = styled('div', forwardRef)`flex: 1; padding: 12px 16px; overflow: auto;`;
 const ExplorerLink = styled('button')`
   padding: 0; border: 0; background: none; color: #8fc7ff; cursor: pointer;
   font: inherit; font-weight: inherit; text-align: left; word-break: break-all;
@@ -35,19 +41,23 @@ const ActionRow = styled('div')`
   display: flex; align-items: center; margin-top: 16px;
 `;
 const StopBtn = styled(Btn)`margin-left: auto; margin-right: 0;`;
-const Table = styled('table')`
-  border-collapse: collapse; table-layout: fixed; margin-top: 12px; width: 100%;
-  & td, & th { padding: 3px 10px; text-align: left; border-bottom: 1px solid #333; }
-  & th { color: #999; font-weight: normal; }
-  & th:first-child { width: 50%; }
-`;
 // Stop control/status invalidations from propagating through the large table.
 // Without this boundary Edge/AMD could stall the whole Windows GUI; see
-// scripts/repro-of-system-slowdown-in-edge.html.
-const TableBoundary = styled('div')`contain: layout paint;`;
-// Queue/progress changes stay within a fixed box instead of resizing the table.
+// scripts/repro-of-system-slowdown-in-edge.html. Long paths stay single-line so
+// horizontal window resize cannot change every row's height.
+const TableBoundary = styled('div')`
+  contain: layout paint;
+  margin-top: 12px;
+  & table { table-layout: fixed; width: 100%; }
+  & th { color: #999; font-weight: normal; }
+  & td[data-path-cell] {
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  & td[data-path-cell] > button {
+    display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+  }
+`;
 const StatusContent = styled('div')<{ status: string }>`
-  contain: strict; height: 28px; overflow: hidden; text-overflow: ellipsis;
   color: ${p => ({
     notQueued: '#888', enqueued: '#c9a227', processing: '#4da3ff',
     finished: '#5dbb63', error: '#e05555',
@@ -64,114 +74,41 @@ const ExcludeList = styled('ul')`
   margin: 4px 0; padding-left: 20px;
   & li { margin: 2px 0; }
 `;
-
 const Bar = styled('div')`
   height: 4px; background: #333; border-radius: 2px; margin-top: 2px; width: 120px;
-  & > div { height: 100%; background: #4da3ff; border-radius: 2px; }
+  & > div {
+    height: 100%; width: 100%; background: #4da3ff; border-radius: 2px;
+    transform-origin: left;
+  }
 `;
 
-function fmtSize(bytes: number): string {
-  if (bytes >= 1 << 30) return (bytes / (1 << 30)).toFixed(2) + ' GB';
-  return (bytes / (1 << 20)).toFixed(1) + ' MB';
-}
+const TARGET_HEADING_TIP = <span>
+  What the encode aims for: an estimated output size in target-rate
+  mode (input density ÷ ratio, clamped to the limits — e.g. a 100 MB
+  video at ratio 4 shows ~25 MB), or the quality setting when that
+  mode applies (always for images).
+</span>;
 
-const FileRow = observer(function FileRow(props: {
-  vm: ViewModel;
-  file: MediaFileInfo;
-  showExclude: boolean;
-}) {
-  const { vm, file: f, showExclude } = props;
-  const job = vm.jobs.get(f.path);
-  const status = job?.status ?? 'notQueued';
-  const eff = vm.effectiveSettings(f);
-  const statusLabel = status === 'processing'
-    ? `processing ${Math.round((job?.progress ?? 0) * 100)}%`
-    : status === 'error' ? `error: ${job?.error}` : status;
-  const outputLabel = statusLabel + (status === 'finished' && job?.outputSize
-    ? ` (${fmtSize(job.outputSize)})` : '');
-  const revealOutput = (status === 'processing' || status === 'finished')
-    && job?.outputPath;
-  const existingOutput = (status === 'notQueued' || status === 'enqueued')
-    ? vm.existingOutputs.get(f.path) : undefined;
-  const usesDensity = f.kind !== 'image'
-    && (eff.rateMode === 'bitrate' || !supportsQualityMode(f.kind, eff));
-  const targetLabel = usesDensity
-    ? `~${fmtSize(estimatedSize(f, eff))}`
-    : `quality ${eff.quality}`;
-  const plannedCommand = vm.outputFolder
-    ? plannedFfmpegCommand(f, outputPathFor(
-      f.path, f.rootFolder, vm.outputFolder, outputExt(f.kind, eff)), eff)
-    : '';
-  const plannedCommandLines = plannedCommand.split('\n');
-  const copyCommand = () => {
-    if (!plannedCommand || !navigator.clipboard) return;
-    void navigator.clipboard.writeText(plannedCommand).catch(() => {});
-  };
-  const copyButton = <CopyCommandButton
-    type="button"
-    disabled={!plannedCommand}
-    aria-label={`Copy planned FFmpeg command for ${f.path}`}
-    onClick={copyCommand}>
-    <svg viewBox="0 0 16 16" aria-hidden="true">
-      <path fill="currentColor" d="M5 1h8a2 2 0 0 1 2 2v8h-2V3H5V1Zm-2 4h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 2v7h7V7H3Z" />
-    </svg>
-  </CopyCommandButton>;
-  return <tr>
-    <td style={{ wordBreak: 'break-all' }}>
-      <TableLink title="Open file" onClick={() => vm.openFile(f.path)}>
-        {f.path}
-      </TableLink>
-    </td>
-    <td>{fmtSize(f.size)}</td>
-    <td>
-      {plannedCommand
-        ? <Tip tip={<span>
-            <b>Planned FFmpeg command</b>
-            {plannedCommandLines.map((line, index) =>
-              <code key={index} style={{ display: 'block', wordBreak: 'break-all' }}>
-                {line}
-              </code>)}
-          </span>}>
-            {density(f).toFixed(2)} {densityUnit(f.kind)}
-          </Tip>
-        : <>{density(f).toFixed(2)} {densityUnit(f.kind)}</>}
-      {copyButton}
-    </td>
-    <td><Tip tip={<span>
-      <b>Target density:</b>{' '}
-      {targetDensity(f, eff).toFixed(2)} {densityUnit(f.kind)}
-      {!usesDensity && ' (not used in quality mode)'}
-    </span>}>{targetLabel}</Tip></td>
-    <td>
-      <StatusContent status={status} title={outputLabel}>
-        {revealOutput
-          ? <StatusLink title="Show output in file manager"
-              onClick={() => vm.revealInFileManager(job.outputPath!)}>
-              {outputLabel}
-            </StatusLink>
-          : outputLabel}
-        {existingOutput && <>
-          {' '}
-          <StatusLink title="Show existing output in file manager"
-            onClick={() => vm.revealInFileManager(existingOutput.outputPath)}>
-            Exists ({fmtSize(existingOutput.outputSize)})
-          </StatusLink>
-        </>}
-        {status === 'processing' &&
-          <Bar><div style={{ width: `${(job?.progress ?? 0) * 100}%` }} /></Bar>}
-      </StatusContent>
-    </td>
-    <td>{showExclude &&
-      <Btn title="Exclude this" onClick={() => vm.exclude(f.path)}>Exclude</Btn>}</td>
-  </tr>;
-});
+type DataAttrProps = DefaultRowProps & { 'data-path-cell'?: string };
+const PATH_CELL_PROPS: DataAttrProps = { 'data-path-cell': '' };
+const FILE_TABLE_PROPS: React.ComponentProps<'table'> & { 'data-testid': string } = {
+  'data-testid': 'file-table',
+};
+const getFilePath = (f: MediaFileInfo) => f.path;
 
 export const DetailPage = observer(function DetailPage(props: { vm: ViewModel }) {
   const { vm } = props;
   const sel = vm.selection;
   const files = vm.selectedFiles;
+  const showExclude = sel.kind !== 'file';
+  const [pageEl, setPageEl] = useState<HTMLDivElement | null>(null);
   const [folderInput, setFolderInput] = useState('');
-  const addFolder = () => { if (folderInput) { vm.addFolder(folderInput); setFolderInput(''); } };
+  const addFolder = () => {
+    if (folderInput) {
+      vm.addFolder(folderInput);
+      setFolderInput('');
+    }
+  };
   const processingFiles = files.filter(f => vm.statusOf(f.path) === 'processing');
   const processingCount = processingFiles.length;
   const enqueued = files.some(f => vm.statusOf(f.path) === 'enqueued');
@@ -185,6 +122,17 @@ export const DetailPage = observer(function DetailPage(props: { vm: ViewModel })
     );
     void vm.stopProcessing(processingFiles, deletePartial);
   };
+
+  const columns = useMemo(
+    () => buildFileColumns(vm, showExclude),
+    [vm, showExclude],
+  );
+  // ListVirtualizer reads containerRef.current when creating its IntersectionObserver,
+  // so hold the mounted <Page> element in state to re-initialize once the ref attaches.
+  const virtualize = useMemo(
+    () => ({ height: 34, margin: 400, containerRef: { current: pageEl } }),
+    [pageEl],
+  );
 
   let title = 'All files';
   let settingsEditor;
@@ -232,7 +180,11 @@ export const DetailPage = observer(function DetailPage(props: { vm: ViewModel })
       <div>
         <input placeholder="Folder to add…" value={folderInput} size={40}
           onChange={e => setFolderInput(e.target.value)}
-          onKeyDown={e => { if (e.key === 'Enter') addFolder(); }} />
+          onKeyDown={e => {
+            if (e.key === 'Enter') {
+              addFolder();
+            }
+          }} />
         {' '}
         <Btn disabled={vm.scanning || !folderInput} onClick={addFolder}>
           {vm.scanning ? 'Scanning…' : 'Add folder'}
@@ -298,7 +250,7 @@ export const DetailPage = observer(function DetailPage(props: { vm: ViewModel })
     </>;
   }
 
-  return <Page>
+  return <Page ref={setPageEl}>
     <h2 style={{ wordBreak: 'break-all' }}>
       {sel.kind === 'file'
         ? <ExplorerLink title="Show in file manager"
@@ -340,23 +292,202 @@ export const DetailPage = observer(function DetailPage(props: { vm: ViewModel })
       {processingCount > 0 && <StopBtn onClick={stopCurrent}>■ Stop</StopBtn>}
     </ActionRow>
     <TableBoundary data-testid="file-table-boundary">
-      <Table data-testid="file-table">
-        <thead><tr>
-          <th>File</th><th>Size</th>
-          <th><Tip tip={DensityTip}>Density</Tip></th>
-          <th><Tip tip={<span>
-            What the encode aims for: an estimated output size in target-rate
-            mode (input density ÷ ratio, clamped to the limits — e.g. a 100 MB
-            video at ratio 4 shows ~25 MB), or the quality setting when that
-            mode applies (always for images).
-          </span>}>Target</Tip></th>
-          <th>Status</th><th></th>
-        </tr></thead>
-        <tbody>
-          {files.map(file =>
-            <FileRow key={file.path} vm={vm} file={file} showExclude={sel.kind !== 'file'} />)}
-        </tbody>
-      </Table>
+      <DataTable<MediaFileInfo, string, string, DataAttrProps>
+        list={files}
+        columns={columns}
+        selMode="noSelect"
+        getKey={getFilePath}
+        getSelKey={getFilePath}
+        virtualize={virtualize}
+        tableProps={FILE_TABLE_PROPS}
+      />
     </TableBoundary>
   </Page>;
 });
+
+function buildFileColumns(
+  vm: ViewModel,
+  showExclude: boolean,
+): DataTableColumn<MediaFileInfo, MediaFileInfo, string, DataAttrProps>[] {
+  const columns: DataTableColumn<MediaFileInfo, MediaFileInfo, string, DataAttrProps>[] = [
+    {
+      name: 'path',
+      heading: 'File',
+      width: 420,
+      compare: compareByLocale,
+      cellProps: PATH_CELL_PROPS,
+      renderCell: ({ item: f }) =>
+        <TableLink title={f.path} onClick={() => vm.openFile(f.path)}>
+          {f.path}
+        </TableLink>,
+    },
+    {
+      name: 'size',
+      heading: 'Size',
+      width: 90,
+      renderCell: ({ item: f }) => fmtSize(f.size),
+    },
+    {
+      name: 'density',
+      heading: <Tip tip={DensityTip}>Density</Tip>,
+      width: 145,
+      getSortableValue: ({ item: f }) => density(f),
+      renderCell: ({ item: f }) => <DensityCell vm={vm} file={f} />,
+    },
+    {
+      name: 'target',
+      heading: <Tip tip={TARGET_HEADING_TIP}>Target</Tip>,
+      width: 115,
+      getSortableValue: ({ item: f }) => getTargetSortKey(f, vm.effectiveSettings(f)),
+      compare: compareTargets,
+      renderCell: ({ item: f }) => <TargetCell vm={vm} file={f} />,
+    },
+    {
+      name: 'status',
+      heading: 'Status',
+      width: 185,
+      getSortableValue: ({ item: f }) => vm.statusOf(f.path),
+      compare: compareByLocale,
+      renderCell: ({ item: f }) => <StatusCell vm={vm} file={f} />,
+    },
+  ];
+  if (showExclude) {
+    columns.push({
+      name: 'actions',
+      heading: '',
+      width: 85,
+      noSort: true,
+      noResize: true,
+      renderCell: ({ item: f }) =>
+        <Btn title="Exclude this" onClick={() => vm.exclude(f.path)}>Exclude</Btn>,
+    });
+  }
+  return columns;
+}
+
+const DensityCell = observer(function DensityCell(props: {
+  vm: ViewModel;
+  file: MediaFileInfo;
+}) {
+  const { vm, file: f } = props;
+  const eff = vm.effectiveSettings(f);
+  const plannedCommand = vm.outputFolder
+    ? plannedFfmpegCommand(f, outputPathFor(
+      f.path, f.rootFolder, vm.outputFolder, outputExt(f.kind, eff)), eff)
+    : '';
+  const plannedCommandLines = plannedCommand.split('\n');
+  const copyCommand = () => {
+    if (plannedCommand && navigator.clipboard) {
+      void navigator.clipboard.writeText(plannedCommand).catch(() => {});
+    }
+  };
+  const densityLabel = `${density(f).toFixed(2)} ${densityUnit(f.kind)}`;
+  return <>
+    {plannedCommand
+      ? <Tip tip={<span>
+          <b>Planned FFmpeg command</b>
+          {plannedCommandLines.map((line, index) =>
+            <code key={index} style={{ display: 'block', wordBreak: 'break-all' }}>
+              {line}
+            </code>)}
+        </span>}>
+          {densityLabel}
+        </Tip>
+      : densityLabel}
+    <CopyCommandButton
+      type="button"
+      disabled={!plannedCommand}
+      aria-label={`Copy planned FFmpeg command for ${f.path}`}
+      onClick={copyCommand}>
+      <svg viewBox="0 0 16 16" aria-hidden="true">
+        <path fill="currentColor" d="M5 1h8a2 2 0 0 1 2 2v8h-2V3H5V1Zm-2 4h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm0 2v7h7V7H3Z" />
+      </svg>
+    </CopyCommandButton>
+  </>;
+});
+
+const TargetCell = observer(function TargetCell(props: {
+  vm: ViewModel;
+  file: MediaFileInfo;
+}) {
+  const { vm, file: f } = props;
+  const eff = vm.effectiveSettings(f);
+  const usesDensity = usesDensityMode(f, eff);
+  const targetLabel = usesDensity
+    ? `~${fmtSize(estimatedSize(f, eff))}`
+    : `quality ${eff.quality}`;
+  return <Tip tip={<span>
+    <b>Target density:</b>{' '}
+    {targetDensity(f, eff).toFixed(2)} {densityUnit(f.kind)}
+    {!usesDensity && ' (not used in quality mode)'}
+  </span>}>{targetLabel}</Tip>;
+});
+
+const StatusCell = observer(function StatusCell(props: {
+  vm: ViewModel;
+  file: MediaFileInfo;
+}) {
+  const { vm, file: f } = props;
+  const job = vm.jobs.get(f.path);
+  const status = job?.status ?? 'notQueued';
+  const statusLabel = status === 'processing'
+    ? `processing ${Math.round((job?.progress ?? 0) * 100)}%`
+    : status === 'error' ? `error: ${job?.error}` : status;
+  const outputLabel = statusLabel + (status === 'finished' && job?.outputSize
+    ? ` (${fmtSize(job.outputSize)})` : '');
+  const revealOutput = (status === 'processing' || status === 'finished')
+    && job?.outputPath;
+  const existingOutput = (status === 'notQueued' || status === 'enqueued')
+    ? vm.existingOutputs.get(f.path) : undefined;
+  return <StatusContent status={status} data-status-content>
+    {revealOutput
+      ? <StatusLink title="Show output in file manager"
+          onClick={() => vm.revealInFileManager(job.outputPath!)}>
+          {outputLabel}
+        </StatusLink>
+      : outputLabel}
+    {existingOutput && <>
+      {' '}
+      <StatusLink title="Show existing output in file manager"
+        onClick={() => vm.revealInFileManager(existingOutput.outputPath)}>
+        Exists ({fmtSize(existingOutput.outputSize)})
+      </StatusLink>
+    </>}
+    {/* Keep normal queue/progress/finish changes from resizing the row while
+        allowing a long error to expand and remain readable. See the repro. */}
+    <Bar data-progress-slot aria-hidden="true"
+      style={status === 'processing' ? undefined : { visibility: 'hidden' }}>
+      <div style={{ transform: `scaleX(${job?.progress ?? 0})` }} />
+    </Bar>
+  </StatusContent>;
+});
+
+interface TargetSortKey {
+  usesDensity: boolean;
+  value: number;
+}
+
+function getTargetSortKey(file: MediaFileInfo, eff: EncodeSettings): TargetSortKey {
+  const usesDensity = usesDensityMode(file, eff);
+  return { usesDensity, value: usesDensity ? estimatedSize(file, eff) : eff.quality };
+}
+
+function compareTargets(a: TargetSortKey, b: TargetSortKey): number {
+  if (a.usesDensity !== b.usesDensity) {
+    return a.usesDensity ? -1 : 1;
+  } else {
+    return a.value - b.value;
+  }
+}
+
+function usesDensityMode(file: MediaFileInfo, eff: EncodeSettings): boolean {
+  return file.kind !== 'image'
+    && (eff.rateMode === 'bitrate' || !supportsQualityMode(file.kind, eff));
+}
+
+function fmtSize(bytes: number): string {
+  if (bytes >= 1 << 30) {
+    return (bytes / (1 << 30)).toFixed(2) + ' GB';
+  }
+  return (bytes / (1 << 20)).toFixed(1) + ' MB';
+}

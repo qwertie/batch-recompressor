@@ -1,10 +1,10 @@
 // Basic UI smoke tests (no end-to-end): render the app with a fake fetch,
 // add a folder, and check that the tree and detail page respond.
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { App } from '../src/App.js';
 import { ViewModel } from '../src/viewmodel.js';
-import { file, fakeFetch } from './helpers.js';
+import { file, image, fakeFetch } from './helpers.js';
 import type { MediaFileInfo } from '../shared/types.js';
 
 function makeVM(scanResult: MediaFileInfo[]) {
@@ -42,7 +42,7 @@ describe('App', () => {
     });
     fireEvent.click(screen.getByText('Add folder'));
     const group = await screen.findByText('1920x1080 ~30fps ~0.96 b/s/px (1)');
-    expect(group.getAttribute('aria-expanded')).toBe('false');
+    expect(group.querySelector('button[aria-label="Expand"]')).toBeTruthy();
     expect(screen.getAllByText('/in/sub/a.mp4').length).toBeGreaterThan(0);
     fireEvent.mouseEnter(screen.getByText(/^~.*MB$/).closest('[tabindex="0"]')!);
     expect(screen.getByText(/0\.32 b\/s\/px/)).toBeTruthy();
@@ -66,7 +66,7 @@ describe('App', () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
     fireEvent.mouseEnter(screen.getByText('0.96 b/s/px'));
     expect(screen.getByText('Planned FFmpeg command')).toBeTruthy();
-    expect(copyButton.closest('[tabindex="0"]')).toBeNull();
+    expect(copyButton.closest('span[tabindex="0"]')).toBeNull();
     expect(screen.getByText('0.96 b/s/px').parentElement?.getAttribute('tabindex')).toBe('0');
     expect(writeText.mock.calls[0][0]).toContain('ffmpeg -y -autorotate -i /in/a.mp4');
     expect(writeText.mock.calls[0][0]).toContain('/out/a.mkv');
@@ -80,7 +80,7 @@ describe('App', () => {
     await vm.addFolder('C:\\A\\LongFolderName');
     fireEvent.click(screen.getByLabelText('Show directory tree'));
     const group = await screen.findByText('1920x1080 ~30fps ~0.96 b/s/px (1)');
-    fireEvent.click(group.querySelector('span')!);
+    fireEvent.click(group.querySelector('button[aria-label="Expand"]')!);
     await waitFor(() =>
       expect(screen.getByText(/LongFolderN\.\.\.\\C\\D\.mp4/)).toBeTruthy());
     expect(screen.queryByText(/📂 C:\\A\\LongFolderName/)).toBeNull();
@@ -124,6 +124,9 @@ describe('App', () => {
     });
     vm.applyJobUpdate({ path: '/in/finished.mp4', status: 'finished', progress: 1 });
     render(<App vm={vm} />);
+    const errorStatus = screen.getByText('error: failed');
+    expect(getComputedStyle(errorStatus).overflow).not.toBe('hidden');
+    expect(getComputedStyle(errorStatus).height).not.toBe('28px');
     expect(screen.getByRole('button', { name: '▶ Start (1)' })).toBeTruthy();
   });
 
@@ -163,7 +166,7 @@ describe('App', () => {
     });
     render(<App vm={vm} />);
 
-    fireEvent.click(screen.getByTitle('Open file'));
+    fireEvent.click(screen.getByTitle('/in/a.mp4'));
     fireEvent.click(screen.getByTitle('Show output in file manager'));
     await waitFor(() => {
       expect((fetcher as any).mock.calls.some(
@@ -209,10 +212,14 @@ describe('App', () => {
     expect(getComputedStyle(table).tableLayout).toBe('fixed');
     expect(getComputedStyle(screen.getByTestId('file-table-boundary')).contain)
       .toBe('layout paint');
-    const statusContent = table.tBodies[0].rows[0].cells[4]
-      .querySelector<HTMLElement>('div')!;
-    expect(getComputedStyle(statusContent).contain).toBe('strict');
-    expect(getComputedStyle(statusContent).height).toBe('28px');
+    const firstRow = table.tBodies[0].rows[0];
+    const pathCell = firstRow.querySelector<HTMLElement>('[data-path-cell]')!;
+    expect(getComputedStyle(pathCell).whiteSpace).toBe('nowrap');
+    expect(pathCell.querySelector('button')!.title).toBe('/in/file-000.mp4');
+    const statusContent = firstRow.querySelector<HTMLElement>('[data-status-content]')!;
+    expect(getComputedStyle(statusContent).height).not.toBe('28px');
+    expect(statusContent.querySelector<HTMLElement>('[data-progress-slot]')!.style.visibility)
+      .toBe('hidden');
     expect(screen.getByRole('button', { name: /Start \(101\)/ })).toBeTruthy();
     expect(screen.queryByLabelText('File table pages')).toBeNull();
   });
@@ -236,4 +243,169 @@ describe('App', () => {
     fireEvent.mouseLeave(commandTip);
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
+
+  it('sorts the file table when clicking column headings', async () => {
+    const vm = makeVM([
+      file('/in/b.mp4', 3000),
+      file('/in/a.mp4', 1000),
+      file('/in/c.mp4', 2000),
+    ]);
+    await vm.addFolder('/in');
+    render(<App vm={vm} />);
+
+    fireEvent.click(screen.getByText('Size'));
+    expect(getTableRowPaths()).toEqual(['/in/a.mp4', '/in/c.mp4', '/in/b.mp4']);
+
+    fireEvent.click(screen.getByText('Size'));
+    expect(getTableRowPaths()).toEqual(['/in/b.mp4', '/in/c.mp4', '/in/a.mp4']);
+
+    fireEvent.click(screen.getByText('File'));
+    expect(getTableRowPaths()).toEqual(['/in/a.mp4', '/in/b.mp4', '/in/c.mp4']);
+  });
+
+  it('sorts Target cleanly when mixing estimated sizes and quality-mode images', async () => {
+    const vm = makeVM([
+      image('/in/pic-high.jpg', 500_000),
+      image('/in/pic-low.jpg', 500_000),
+      file('/in/vid-big.mp4', 4000),
+      file('/in/vid-small.mp4', 1000),
+    ]);
+    await vm.addFolder('/in');
+    vm.setOverride('file', '/in/pic-low.jpg', 'quality', 50);
+    render(<App vm={vm} />);
+
+    fireEvent.click(screen.getByText('Target'));
+    expect(getTableRowPaths()).toEqual([
+      '/in/vid-small.mp4', '/in/vid-big.mp4', '/in/pic-low.jpg', '/in/pic-high.jpg',
+    ]);
+
+    fireEvent.click(screen.getByText('Target'));
+    expect(getTableRowPaths()).toEqual([
+      '/in/pic-high.jpg', '/in/pic-low.jpg', '/in/vid-big.mp4', '/in/vid-small.mp4',
+    ]);
+  });
+
+  it('expands sidebar TreeList nodes, updates selection, and reflects live status', async () => {
+    const vm = makeVM([file('/in/sub/a.mp4', 2000)]);
+    await vm.addFolder('/in');
+    render(<App vm={vm} />);
+
+    const group = await screen.findByText('1920x1080 ~30fps ~0.96 b/s/px (1)');
+    expect(screen.queryByText(/📁 sub/)).toBeNull();
+
+    fireEvent.click(group.querySelector('button[aria-label="Expand"]')!);
+    await waitFor(() => {
+      expect(screen.getByText(/📂 \/in/)).toBeTruthy();
+      expect(screen.getByText(/📁 sub/)).toBeTruthy();
+      expect(screen.getByText(/🎞 a\.mp4/)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText(/📁 sub/));
+    await waitFor(() => expect(screen.queryByText(/🎞 a\.mp4/)).toBeNull());
+    fireEvent.click(screen.getByText(/📁 sub/));
+    await waitFor(() => expect(screen.getByText(/🎞 a\.mp4/)).toBeTruthy());
+
+    fireEvent.click(group);
+    expect(vm.selection.kind).toBe('group');
+
+    fireEvent.click(screen.getByText(/🎞 a\.mp4/));
+    expect(vm.selection).toEqual({ kind: 'file', path: '/in/sub/a.mp4' });
+    expect((screen.getByTestId('file-table') as HTMLTableElement).tBodies[0].rows[0].cells)
+      .toHaveLength(5);
+
+    act(() => {
+      vm.applyJobUpdate({ path: '/in/sub/a.mp4', status: 'processing', progress: 0.42 });
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/🎞 a\.mp4 ▶/)).toBeTruthy();
+      expect(screen.getByText('processing 42%')).toBeTruthy();
+    });
+  });
+
+  it('virtualizes off-screen rows in large file tables when IntersectionObserver is present', async () => {
+    const fakeIO = installFakeIntersectionObserver();
+    try {
+      const files = Array.from({ length: 200 }, (_, index) =>
+        file(`/in/file-${String(index).padStart(3, '0')}.mp4`));
+      const vm = makeVM(files);
+      await vm.addFolder('/in');
+      render(<App vm={vm} />);
+
+      const table = screen.getByTestId('file-table') as HTMLTableElement;
+      const beforeCount = table.tBodies[0].rows.length;
+      expect(beforeCount).toBeGreaterThan(1);
+      expect(beforeCount).toBeLessThan(200);
+      const gapRow = [...table.tBodies[0].rows].find(row => row.cells.length === 0);
+      expect(gapRow).toBeTruthy();
+      expect(parseInt(gapRow!.style.height, 10)).toBeGreaterThan(0);
+
+      const observerEntry = fakeIO.findObserverFor(gapRow!);
+      expect(observerEntry).toBeTruthy();
+      expect(observerEntry!.root?.contains(table)).toBe(true);
+      act(() => {
+        fakeIO.intersect(observerEntry!, gapRow!);
+      });
+      await waitFor(() =>
+        expect(table.tBodies[0].rows.length).toBeGreaterThan(beforeCount));
+    } finally {
+      fakeIO.restore();
+    }
+  });
 });
+
+function getTableRowPaths(): (string | null)[] {
+  const table = screen.getByTestId('file-table') as HTMLTableElement;
+  return [...table.tBodies[0].rows].map(row => row.cells[0].textContent);
+}
+
+interface FakeObserverRecord {
+  cb: IntersectionObserverCallback;
+  observer: IntersectionObserver;
+  root: Element | Document | null;
+  targets: Element[];
+}
+
+/** Replaces `window.IntersectionObserver` with a controllable fake for virtualization tests. */
+function installFakeIntersectionObserver() {
+  const records: FakeObserverRecord[] = [];
+  class FakeIntersectionObserver implements IntersectionObserver {
+    readonly root: Element | Document | null;
+    readonly rootMargin = '';
+    readonly scrollMargin = '';
+    readonly thresholds = [];
+    private record: FakeObserverRecord;
+    constructor(cb: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+      this.root = options?.root ?? null;
+      this.record = { cb, observer: this, root: this.root, targets: [] };
+      records.push(this.record);
+    }
+    observe(target: Element) { this.record.targets.push(target); }
+    unobserve(target: Element) {
+      this.record.targets = this.record.targets.filter(t => t !== target);
+    }
+    disconnect() { this.record.targets = []; }
+    takeRecords(): IntersectionObserverEntry[] { return []; }
+  }
+  const prevIO = window.IntersectionObserver;
+  window.IntersectionObserver = FakeIntersectionObserver;
+  return {
+    findObserverFor(target: Element) {
+      return records.find(r => r.targets.includes(target));
+    },
+    intersect(record: FakeObserverRecord, target: Element) {
+      const emptyRect = new DOMRect();
+      record.cb([{
+        boundingClientRect: emptyRect,
+        intersectionRatio: 1,
+        intersectionRect: emptyRect,
+        isIntersecting: true,
+        rootBounds: emptyRect,
+        target,
+        time: 0,
+      }], record.observer);
+    },
+    restore() {
+      window.IntersectionObserver = prevIO;
+    },
+  };
+}

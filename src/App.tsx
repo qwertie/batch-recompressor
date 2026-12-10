@@ -1,7 +1,9 @@
 import { useEffect, useMemo } from 'react';
 import { observer } from 'mobx-react-lite';
+import { TableConfig } from 'datatable-tree';
 import { setup, styled, glob } from './styled.js';
 import React from 'react';
+import { appTableTheme } from './tableConfig.js';
 import { ViewModel } from './viewmodel.js';
 import { Tree } from './components/Tree.js';
 import { DetailPage } from './components/DetailPage.js';
@@ -21,8 +23,8 @@ glob`
 
 const Layout = styled('div')`display: flex; height: 100vh;`;
 const Sidebar = styled('div')`
-  width: 380px; min-width: 240px; overflow: auto; padding: 10px;
-  border-right: 1px solid #333; resize: horizontal;
+  width: 380px; min-width: 240px; display: flex; flex-direction: column;
+  overflow: hidden; border-right: 1px solid #333; resize: horizontal;
 `;
 
 export const App = observer(function App(props: { vm?: ViewModel }) {
@@ -41,8 +43,10 @@ export const App = observer(function App(props: { vm?: ViewModel }) {
       disconnect?.();
     };
   }, [vm, props.vm]);
-  return <Layout>
-    <Sidebar><Tree vm={vm} /></Sidebar>
-    <DetailPage vm={vm} />
-  </Layout>;
+  return <TableConfig theme={appTableTheme}>
+    <Layout>
+      <Sidebar><Tree vm={vm} /></Sidebar>
+      <DetailPage vm={vm} />
+    </Layout>
+  </TableConfig>;
 });
