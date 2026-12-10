@@ -5,6 +5,8 @@ import { TreeList, type DefaultTreeItemProps, type ISet } from 'datatable-tree';
 import type { ViewModel, Selection } from '../viewmodel.js';
 import type { MediaFileInfo } from '../../shared/types.js';
 import { flatDisplayPath, normPath } from '../../shared/paths.js';
+import { fmtSize } from '../format.js';
+import { styled } from '../styled.js';
 
 type SidebarNode =
   | { kind: 'root'; key: 'root'; children: SidebarNode[] }
@@ -29,6 +31,17 @@ const ITEM_PROPS: DefaultTreeItemProps = {
   style: { borderRadius: 4, cursor: 'pointer' },
   highlightChildrenOfSelectedParents: false,
 };
+
+const RootLabel = styled('div')`flex: 1; min-width: 0;`;
+const ProgressBars = styled('div')`
+  display: grid; gap: 1px; margin-top: 1px; width: 100%; min-width: 80px;
+`;
+const ProgressBar = styled('div')`
+  height: 7px; background: #333; border-radius: 2px; overflow: hidden;
+  & > div {
+    height: 100%; background: #4da3ff; transform-origin: left;
+  }
+`;
 
 const getNodeKey = (node: SidebarNode) => node.key;
 
@@ -70,7 +83,7 @@ export const Tree = observer(function Tree(props: { vm: ViewModel }) {
     }}
     renderItem={({ item: node }) => {
       if (node.kind === 'root') {
-        return <b>All files</b>;
+        return <AllFilesTreeLabel vm={vm} />;
       } else if (node.kind === 'file') {
         return <FileTreeLabel vm={vm} path={node.path} label={node.label} />;
       } else {
@@ -78,6 +91,36 @@ export const Tree = observer(function Tree(props: { vm: ViewModel }) {
       }
     }}
   />;
+});
+
+/** Shows queue totals and active conversions beneath the sidebar's root label. */
+const AllFilesTreeLabel = observer(function AllFilesTreeLabel(props: { vm: ViewModel }) {
+  const entries = props.vm.visibleFiles.map(file => ({ file, job: props.vm.jobs.get(file.path) }));
+  const finished = entries.filter(({ job }) => job?.status === 'finished').length;
+  const processing = entries.filter(({ job }) => job?.status === 'processing');
+  const running = processing.length > 0 || entries.some(({ job }) => job?.status === 'enqueued');
+  const progress = processing[0]?.job?.progress ?? 0;
+  const tooltip = [
+    `${finished}/${entries.length} files converted`,
+    ...processing.map(({ file, job }) =>
+      `Current file: ${Math.round(job!.progress * 100)}% of `
+      + `${normPath(file.path).split('/').pop()} (${fmtSize(file.size)})`),
+    ...(processing.length === 0 ? ['Current file: waiting to start'] : []),
+  ].join('\n');
+
+  return <RootLabel>
+    <b>All files</b>
+    {running && <ProgressBars title={tooltip}>
+      <ProgressBar role="progressbar" aria-label="Files converted"
+        aria-valuemin={0} aria-valuemax={entries.length} aria-valuenow={finished}>
+        <div style={{ transform: `scaleX(${finished / entries.length})` }} />
+      </ProgressBar>
+      <ProgressBar role="progressbar" aria-label="Current file progress"
+        aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress * 100)}>
+        <div style={{ transform: `scaleX(${progress})` }} />
+      </ProgressBar>
+    </ProgressBars>}
+  </RootLabel>;
 });
 
 const FileTreeLabel = observer(function FileTreeLabel(props: {

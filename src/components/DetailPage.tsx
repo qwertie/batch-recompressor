@@ -17,6 +17,7 @@ import {
 } from '../../shared/encode.js';
 import { outputPathFor } from '../../shared/paths.js';
 import { Tip, DensityTip } from './Tip.js';
+import { fmtSize } from '../format.js';
 
 const Page = styled('div', forwardRef)`flex: 1; padding: 12px 16px; overflow: auto;`;
 const ExplorerLink = styled('button')`
@@ -483,11 +484,4 @@ function compareTargets(a: TargetSortKey, b: TargetSortKey): number {
 function usesDensityMode(file: MediaFileInfo, eff: EncodeSettings): boolean {
   return file.kind !== 'image'
     && (eff.rateMode === 'bitrate' || !supportsQualityMode(file.kind, eff));
-}
-
-function fmtSize(bytes: number): string {
-  if (bytes >= 1 << 30) {
-    return (bytes / (1 << 30)).toFixed(2) + ' GB';
-  }
-  return (bytes / (1 << 20)).toFixed(1) + ' MB';
 }
