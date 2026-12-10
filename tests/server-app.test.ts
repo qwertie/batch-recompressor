@@ -39,10 +39,10 @@ describe('startServer', () => {
     try {
       const decoder = new TextDecoder();
       const initial = decoder.decode((await reader.read()).value);
-      expect(initial).toContain('event: queue-progress\n');
+      expect(initial).toContain('data: {"jobs":[],"queueProgress":');
       expect(initial).toContain('"elapsedMs":0,"processedBytes":0,"remainingBytes":0');
       const heartbeat = decoder.decode((await reader.read()).value);
-      expect(heartbeat).toContain('event: queue-progress\n');
+      expect(heartbeat).toContain('data: {"jobs":[],"queueProgress":');
     } finally {
       await reader.cancel();
     }

@@ -1,4 +1,4 @@
-import { makeAutoObservable, runInAction } from 'mobx';
+import { makeAutoObservable, observable, runInAction } from 'mobx';
 import type {
   MediaFileInfo, JobState, JobStatus, EncodeSettings, ExistingOutput, QueueProgress, SettingsOverride,
 } from '../shared/types.js';
@@ -46,7 +46,7 @@ export class ViewModel {
     private desktop = Reflect.get(globalThis, DESKTOP_HOST_GLOBAL) as DesktopHost | undefined,
   ) {
     // The host is a fixed service object, so MobX must not deep-clone it into observable state.
-    makeAutoObservable<this, 'desktop'>(this, { desktop: false });
+    makeAutoObservable<this, 'desktop'>(this, { desktop: false, queueProgress: observable.struct });
   }
 
   // ---- derived state ----
@@ -395,13 +395,10 @@ export class ViewModel {
     }
   }
 
-  /** Applies the queue's clock and byte measurements, including ticks without file progress. */
-  applyQueueProgress(progress: QueueProgress): void {
-    const current = this.queueProgress;
-    if (!current || current.elapsedMs !== progress.elapsedMs
-      || current.processedBytes !== progress.processedBytes || current.remainingBytes !== progress.remainingBytes) {
-      this.queueProgress = progress;
-    }
+  /** Applies changed jobs and timing samples from the queue's event stream. */
+  applyQueueUpdate(update: Pick<StateSnapshot, 'jobs' | 'queueProgress'>): void {
+    update.jobs.forEach(job => this.applyJobUpdate(job));
+    this.queueProgress = update.queueProgress;
   }
 
   /** Hydrate the browser mirror from the backend without touching the filesystem. */
@@ -536,9 +533,7 @@ export class ViewModel {
   /** Subscribe to the server's SSE job-update stream. */
   connectEvents(): () => void {
     const es = new EventSource('/api/events');
-    es.onmessage = ev => this.applyJobUpdate(JSON.parse(ev.data));
-    es.addEventListener('queue-progress', ev =>
-      this.applyQueueProgress(JSON.parse((ev as MessageEvent<string>).data)));
+    es.onmessage = ev => this.applyQueueUpdate(JSON.parse(ev.data));
     return () => es.close();
   }
 }

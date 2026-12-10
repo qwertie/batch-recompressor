@@ -1,8 +1,10 @@
-import { describe, it, expect } from 'vitest';
+﻿import { afterEach, describe, it, expect, vi } from 'vitest';
 import { autorun } from 'mobx';
 import { ViewModel } from '../src/viewmodel.js';
 import { file, fakeFetch } from './helpers.js';
 import { DEFAULT_SETTINGS } from '../shared/types.js';
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe('ViewModel', () => {
   it('addFolder scans and populates files and groups', async () => {
@@ -260,5 +262,34 @@ describe('ViewModel', () => {
     expect(exts).not.toContain('.mp4');
     expect(exts).toContain('.mkv');
     expect(exts).toContain('.jpg');
+  });
+});
+
+describe('Queue measurement synchronization', () => {
+  it('hydrates the current run measurements on page reload', async () => {
+    const snapshot = await (await fakeFetch()('/api/state')).json();
+    const queueProgress = { elapsedMs: 120_000, processedBytes: 200, remainingBytes: 800 };
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(
+      JSON.stringify({ ...snapshot, queueProgress }), { status: 200 },
+    ));
+    const vm = new ViewModel(fetcher);
+    await vm.loadState();
+    expect(vm.queueProgress).toEqual(queueProgress);
+  });
+
+  it('receives measurement heartbeats independently of file progress and closes the connection', () => {
+    class FakeEventSource {
+      onmessage: ((event: MessageEvent) => void) | null = null;
+      close = vi.fn();
+    }
+    const events = new FakeEventSource();
+    vi.stubGlobal('EventSource', vi.fn(() => events));
+    const vm = new ViewModel(fakeFetch());
+    const disconnect = vm.connectEvents();
+    const queueProgress = { elapsedMs: 1000, processedBytes: 0, remainingBytes: 400 };
+    events.onmessage!(new MessageEvent('message', { data: JSON.stringify({ jobs: [], queueProgress }) }));
+    expect(vm.queueProgress).toEqual(queueProgress);
+    disconnect();
+    expect(events.close).toHaveBeenCalledOnce();
   });
 });

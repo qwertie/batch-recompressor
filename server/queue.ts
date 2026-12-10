@@ -32,7 +32,6 @@ export class EncodeQueue extends EventEmitter {
   private elapsedMs = 0;
   private processedBytes = 0;
   private convertingSince: number | undefined;
-  private converting = new Map<string, { size: number; progress: number }>();
 
   /** @param now Returns monotonic milliseconds so tests can control conversion time. */
   constructor(
@@ -53,12 +52,9 @@ export class EncodeQueue extends EventEmitter {
 
   /** Gets conversion effort for this queue run, excluding earlier runs and skipped outputs. */
   getProgress(): QueueProgress {
-    let remainingBytes = 0;
-    for (const { job, state } of this.jobs.values()) {
-      if (state.status === 'enqueued' || state.status === 'processing') {
-        remainingBytes += job.info.size * (1 - state.progress);
-      }
-    }
+    const remainingBytes = [...this.jobs.values()]
+      .filter(({ state }) => state.status === 'enqueued' || state.status === 'processing')
+      .reduce((sum, { job, state }) => sum + job.info.size * (1 - state.progress), 0);
     return {
       elapsedMs: this.elapsedMs + (this.convertingSince === undefined ? 0 : this.now() - this.convertingSince),
       processedBytes: this.processedBytes,
@@ -154,9 +150,7 @@ export class EncodeQueue extends EventEmitter {
         : undefined;
       const runFfmpeg = (args: string[], reportProgress: boolean) => new Promise<void>((resolve, reject) => {
         const proc = this.spawnProcess('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
-        if (!outputStarted) {
-          this.beginConversion(f);
-        }
+        this.convertingSince ??= this.now();
         outputStarted = true;
         this.current.set(f.path, proc);
         let stderrTail = '';
@@ -168,7 +162,7 @@ export class EncodeQueue extends EventEmitter {
           // -progress pipe:1 emits key=value lines including out_time_us
           const m = /out_time_us=(\d+)/.exec(d.toString());
           if (m && f.duration > 0) {
-            this.updateProgress(state, Number(m[1]) / 1e6 / f.duration);
+            this.updateProgress(f, state, Number(m[1]) / 1e6 / f.duration);
             this.emit('update', state);
           }
         });
@@ -191,7 +185,7 @@ export class EncodeQueue extends EventEmitter {
       await fs.rename(incompletePath, outPath);
       state.outputPath = outPath;
       state.status = 'finished';
-      this.updateProgress(state, 1);
+      this.updateProgress(f, state, 1);
       try { state.outputSize = (await fs.stat(outPath)).size; } catch { /* ignore */ }
     } catch (err: any) {
       if (err.message === 'cancelled') {
@@ -211,34 +205,19 @@ export class EncodeQueue extends EventEmitter {
       }
     }
     this.cancelRequests.delete(f.path);
-    this.finishConversion(f.path);
     this.current.delete(f.path);
+    if (this.convertingSince !== undefined && ![...this.current.values()].some(Boolean)) {
+      this.elapsedMs += this.now() - this.convertingSince;
+      this.convertingSince = undefined;
+    }
     this.emit('update', state);
     this.pump();
   }
 
-  /** Starts counting wall time when FFmpeg actually runs, after checking for existing outputs. */
-  private beginConversion(file: MediaFileInfo): void {
-    this.convertingSince ??= this.now();
-    this.converting.set(file.path, { size: file.size, progress: 0 });
-  }
-
   /** Accumulates input-equivalent work without counting repeated progress reports twice. */
-  private updateProgress(state: JobState, progress: number): void {
-    state.progress = Math.max(state.progress, Math.min(1, progress));
-    const measured = this.converting.get(state.path);
-    if (measured) {
-      this.processedBytes += measured.size * (state.progress - measured.progress);
-      measured.progress = state.progress;
-    }
-  }
-
-  /** Stops the wall clock only when the last overlapping conversion ends. */
-  private finishConversion(filePath: string): void {
-    this.converting.delete(filePath);
-    if (this.converting.size === 0 && this.convertingSince !== undefined) {
-      this.elapsedMs += this.now() - this.convertingSince;
-      this.convertingSince = undefined;
-    }
+  private updateProgress(file: MediaFileInfo, state: JobState, progress: number): void {
+    const next = Math.max(state.progress, Math.min(1, progress));
+    this.processedBytes += file.size * (next - state.progress);
+    state.progress = next;
   }
 }

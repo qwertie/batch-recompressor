@@ -111,32 +111,23 @@ app.post('/api/open', async (req, res) => {
 // GET /api/jobs — current state of all known jobs
 app.get('/api/jobs', (_req, res) => res.json(queue.getStates()));
 
-// GET /api/events — JobState updates and named queue-progress measurement events
+// GET /api/events — Changed jobs and queue measurements with periodic clock updates.
 app.get('/api/events', (req, res) => {
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
     Connection: 'keep-alive',
   });
-  const sendJob = (job: JobState) => res.write(`data: ${JSON.stringify(job)}\n\n`);
-  const sendUpdate = (job: JobState) => {
-    sendJob(job);
-    sendProgress();
-  };
-  for (const job of queue.getStates()) {
-    sendJob(job);
-  }
-  sendProgress();
-  const timer = setInterval(sendProgress, 1000);
+  const send = (jobs: JobState[] = []) =>
+    res.write(`data: ${JSON.stringify({ jobs, queueProgress: queue.getProgress() })}\n\n`);
+  const sendUpdate = (job: JobState) => send([job]);
+  send(queue.getStates());
+  const timer = setInterval(send, 1000);
   queue.on('update', sendUpdate);
   req.on('close', () => {
     clearInterval(timer);
     queue.off('update', sendUpdate);
   });
-
-  function sendProgress() {
-    res.write(`event: queue-progress\ndata: ${JSON.stringify(queue.getProgress())}\n\n`);
-  }
 });
 
 /**

@@ -128,21 +128,22 @@ describe('All files queue progress', () => {
     expect(bars.title).toContain(UNMEASURED_TIME);
 
     act(() => {
-      vm.applyQueueProgress({ elapsedMs: 120_000, processedBytes: 200 * (1 << 20),
-        remainingBytes: 800 * (1 << 20) });
+      vm.applyQueueUpdate({ jobs: [], queueProgress: { elapsedMs: 120_000,
+        processedBytes: 200 * (1 << 20), remainingBytes: 800 * (1 << 20) } });
     });
     expect(bars.title).toBe(
       '1/4 files converted\nCurrent file: 50% of current.mp4 (400.0 MB)'
       + '\nElapsed: 2m 0s\nEstimated remaining: 8m 0s\nPercentage of current queue done: 20%',
     );
     act(() => {
-      vm.applyQueueProgress({ elapsedMs: 180_000, processedBytes: 200 * (1 << 20),
-        remainingBytes: 800 * (1 << 20) });
+      vm.applyQueueUpdate({ jobs: [], queueProgress: { elapsedMs: 180_000,
+        processedBytes: 200 * (1 << 20), remainingBytes: 800 * (1 << 20) } });
     });
     expect(bars.title).toContain('Elapsed: 3m 0s\nEstimated remaining: 12m 0s');
 
     act(() => {
-      vm.applyQueueProgress({ elapsedMs: 180_000, processedBytes: 0, remainingBytes: 1000 });
+      vm.applyQueueUpdate({ jobs: [], queueProgress: {
+        elapsedMs: 180_000, processedBytes: 0, remainingBytes: 1000 } });
     });
     expect(bars.title).toContain('Estimated remaining: Estimating…');
     expect(bars.title).toContain('Percentage of current queue done: Estimating…');
